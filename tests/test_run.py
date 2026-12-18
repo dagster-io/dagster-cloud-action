@@ -1,3 +1,6 @@
+import pytest
+
+
 def test_run_without_wait(tmp_path, exec_context, action_docker_image_id):
     """Test the run script without wait flag (default behavior)."""
     output_file = tmp_path / "output.txt"
@@ -336,3 +339,84 @@ def test_run(tmp_path, exec_context, action_docker_image_id):
     exec_context.run_docker_command(action_docker_image_id, "/run.sh")
     assert "Successfully launched run: some-run" in exec_context.get_stdout()
     assert "run_id=some-run" in output_file.read_text()
+
+
+RUN_ID = "ee1ecc27-1dbe-435d-bd62-c2b1c491eef6"
+WAIT_CMDLINE = (
+    "job launch --url http://dagster.cloud/test "
+    "--deployment prod "
+    "--api-token api-token "
+    "--location some-location "
+    "--repository some-repository "
+    "--job some-job "
+    "--tags some-tags "
+    "--config-json some-config-json "
+    "--wait"
+)
+
+
+def _set_wait_env(exec_context, output_file):
+    exec_context.set_env(
+        {
+            "GITHUB_ACTIONS": "true",
+            "DAGSTER_CLOUD_URL": "http://dagster.cloud/test",
+            "INPUT_DEPLOYMENT": "prod",
+            "DAGSTER_CLOUD_API_TOKEN": "api-token",
+            "INPUT_LOCATION_NAME": "some-location",
+            "INPUT_REPOSITORY_NAME": "some-repository",
+            "INPUT_JOB_NAME": "some-job",
+            "INPUT_TAGS_JSON": "some-tags",
+            "INPUT_CONFIG_JSON": "some-config-json",
+            "INPUT_WAIT": "true",
+            "GITHUB_OUTPUT": output_file.name,
+        }
+    )
+
+
+@pytest.mark.parametrize("status", ["FAILURE", "CANCELED"])
+def test_run_with_wait_fails_when_run_fails(tmp_path, exec_context, action_docker_image_id, status):
+    """With wait, the action fails when the run does not succeed.
+
+    `dagster-cloud job launch --wait` prints an error but exits 0 in this case.
+    """
+    output_file = tmp_path / "output.txt"
+    output_file.touch()
+    _set_wait_env(exec_context, output_file)
+
+    error_line = (
+        f"Error: Run {RUN_ID} failed with status '{status}'. "
+        "Check the Dagster Cloud UI for more details."
+    )
+    exec_context.stub_command(
+        "dagster-cloud",
+        {
+            WAIT_CMDLINE: f"Run {RUN_ID} launched, waiting for completion...\n"
+            f"Run {RUN_ID} is in progress (status: STARTED)...\n"
+            f"{error_line}",
+        },
+    )
+    with pytest.raises(ValueError):
+        exec_context.run_docker_command(action_docker_image_id, "/run.sh")
+
+    stdout = exec_context.get_stdout()
+    assert error_line in stdout
+    assert f"Run {RUN_ID} did not finish successfully" in stdout
+    assert "Successfully launched run" not in stdout
+    assert f"run_id={RUN_ID}" in output_file.read_text()
+
+
+def test_run_with_wait_fails_when_launch_fails(tmp_path, exec_context, action_docker_image_id):
+    """The action fails when dagster-cloud exits non-zero without launching a run."""
+    output_file = tmp_path / "output.txt"
+    output_file.touch()
+    _set_wait_env(exec_context, output_file)
+
+    # The stub exits non-zero for any command line it does not know.
+    exec_context.stub_command("dagster-cloud", {})
+    with pytest.raises(ValueError):
+        exec_context.run_docker_command(action_docker_image_id, "/run.sh")
+
+    stdout = exec_context.get_stdout()
+    assert "Failed to launch run or extract run ID" in stdout
+    assert "Invalid command" in stdout  # the CLI output is shown in the log
+    assert "run_id=" not in output_file.read_text()

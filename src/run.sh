@@ -42,6 +42,10 @@ COMMAND_OUTPUT=$(
     --config-json "${INPUT_CONFIG_JSON}" \
     ${wait_flag} ${interval_flag} 2>&1
 )
+COMMAND_EXIT_CODE=$?
+
+# Show the CLI output in the action log
+echo "$COMMAND_OUTPUT"
 
 # Extract run ID from the output
 # Look for patterns like "Run <run-id> is in progress" or "Run <run-id> finished"
@@ -58,9 +62,21 @@ fi
 
 if [ -z "$RUN_ID" ]; then
     echo "Failed to launch run or extract run ID"
-    echo "Command output was: $COMMAND_OUTPUT"
     exit 1
-else
-    echo "Successfully launched run: ${RUN_ID}"
-    echo "run_id=${RUN_ID}" >> $GITHUB_OUTPUT
 fi
+
+echo "run_id=${RUN_ID}" >> $GITHUB_OUTPUT
+
+if [ "$COMMAND_EXIT_CODE" -ne 0 ]; then
+    echo "dagster-cloud job launch failed with exit code ${COMMAND_EXIT_CODE} for run ${RUN_ID}"
+    exit 1
+fi
+
+# `dagster-cloud job launch --wait` can exit 0 when the run fails, so when waiting,
+# also require the CLI's success message.
+if [ -n "$wait_flag" ] && ! grep -qF "Run ${RUN_ID} finished successfully." <<< "$COMMAND_OUTPUT"; then
+    echo "Run ${RUN_ID} did not finish successfully"
+    exit 1
+fi
+
+echo "Successfully launched run: ${RUN_ID}"
