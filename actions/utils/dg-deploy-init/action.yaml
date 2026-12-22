@@ -26,7 +26,7 @@ runs:
     - name: set-location-names
       if: ${{ inputs.location_names }}
       env:
-        LOCATION_NAMES_FLAG: ${{ format('--location-name={0}', join(fromJSON(inputs.location_names), ' --location-name=')) }}
+        LOCATION_NAMES_FLAG: ${{ format('--location-name={0}', join(fromJSON(inputs.location_names || '[]'), ' --location-name=')) }}
       run: echo "LOCATION_NAMES_FLAG=$LOCATION_NAMES_FLAG" >> "$GITHUB_ENV"
       shell: bash
 
